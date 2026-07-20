@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Sign In</title>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+  body {
+    margin: 0;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0a0a0a;
+    font-family: Arial, Helvetica, sans-serif;
+  }
+  .card {
+    background: #fff;
+    border-radius: 12px;
+    padding: 48px 40px;
+    text-align: center;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.3);
+  }
+  .card h1 { margin: 0 0 8px; font-size: 22px; }
+  .card p { color: #666; margin: 0 0 24px; font-size: 14px; }
+</style>
+</head>
+<body>
+
+  <div class="card">
+    <h1>Welcome Back</h1>
+    <p>Sign in to view the pivot table</p>
+
+    <!-- REPLACE the data-client_id below with YOUR OAuth Client ID from Stage 2 -->
+    <div id="g_id_onload"
+         data-client_id="5418698151-fofn4lqc1raa4to380kus6n86svj65nv.apps.googleusercontent.com"
+         data-callback="handleSignIn"
+         data-auto_prompt="false">
+    </div>
+    <div class="g_id_signin"
+         data-type="standard"
+         data-shape="rectangular"
+         data-theme="outline"
+         data-text="signin_with"
+         data-size="large">
+    </div>
+  </div>
+
+<script>
+  function handleSignIn(response) {
+    // response.credential is a JWT containing the signed-in user's info
+    // Decode it just to confirm login worked (for real security, never trust
+    // client-side decoding alone — but for this assignment, this is enough)
+    const payload = JSON.parse(atob(response.credential.split('.')[1]));
+    console.log('Signed in as:', payload.name, payload.email);
+
+    // Save to sessionStorage so the next page knows the user is logged in
+    sessionStorage.setItem('user_name', payload.name);
+    sessionStorage.setItem('user_email', payload.email);
+    sessionStorage.setItem('logged_in', 'true');
+
+    // Redirect to the main app page
+    window.location.href = 'app.html';
+  }
+</script>
+
+</body>
+</html>

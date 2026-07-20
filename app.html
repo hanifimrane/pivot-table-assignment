@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Pivot Table</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #000; font-family: Helvetica, sans-serif; }
+
+  #loading {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #0ff; font-size: 20px; z-index: 100; background: #000;
+  }
+
+  #menu {
+    position: absolute;
+    bottom: 20px;
+    width: 100%;
+    text-align: center;
+    z-index: 10;
+  }
+
+  button {
+    color: rgba(255,255,255,0.9);
+    background: transparent;
+    outline: 1px solid rgba(255,255,255,0.5);
+    border: 0;
+    padding: 8px 14px;
+    margin: 0 4px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  button:hover { background-color: rgba(255,255,255,0.2); }
+
+  #legend {
+    position: absolute; top: 16px; left: 16px; color: #fff; font-size: 12px; z-index: 10;
+    background: rgba(0,0,0,0.5); padding: 10px 14px; border-radius: 6px; line-height: 1.6;
+  }
+  .swatch { display:inline-block; width:12px; height:12px; margin-right:6px; border-radius:2px; vertical-align:middle; }
+
+  /* --- each person tile --- */
+  .element {
+    width: 140px;
+    height: 180px;
+    box-shadow: 0px 0px 12px rgba(255,255,255,0.4);
+    border: 2px solid rgba(255,255,255,0.4);
+    font-family: Helvetica, sans-serif;
+    text-align: center;
+    line-height: normal;
+    cursor: default;
+    border-radius: 8px;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+  .element:hover { box-shadow: 0px 0px 16px rgba(255,255,255,0.8); }
+
+  .element .photo {
+    width: 100%; height: 90px; object-fit: cover; display:block;
+  }
+  .element .name {
+    font-size: 12px; font-weight: bold; color: #fff; margin-top: 6px; padding: 0 4px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .element .meta {
+    font-size: 10px; color: rgba(255,255,255,0.85); margin-top: 2px;
+  }
+  .element .worth {
+    font-size: 11px; font-weight: bold; color: #fff; margin-top: 4px;
+  }
+</style>
+</head>
+<body>
+
+<div id="loading">Loading data...</div>
+
+<div id="legend">
+  <div><span class="swatch" style="background:#e33"></span>Net Worth &lt; $100K</div>
+  <div><span class="swatch" style="background:#e98a1a"></span>Net Worth $100K&ndash;$200K</div>
+  <div><span class="swatch" style="background:#2ecc40"></span>Net Worth &gt; $200K</div>
+</div>
+
+<div id="container"></div>
+
+<div id="menu">
+  <button id="table">TABLE</button>
+  <button id="sphere">SPHERE</button>
+  <button id="helix">HELIX (DOUBLE)</button>
+  <button id="grid">GRID</button>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<!-- ===================== CONFIG ===================== -->
+<script>
+  const API_KEY = 'AIzaSyBKdeMBV7ksFodHIXqKL9bdbOe2-6z6RZs';
+  const SPREADSHEET_ID = '1wcMSmQbyo20KoxPWy7vcMEEinlgcDbXeD2mGnIHECFk';
+  const RANGE = 'Sheet1!A2:F201'; // 200 data rows, header excluded
+
+  // Auth guard
+  if (sessionStorage.getItem('logged_in') !== 'true') {
+    window.location.href = 'index.html';
+  }
+</script>
+<!-- ==================================================== -->
+
+<script type="module">
+import * as THREE from 'three';
+import TWEEN from 'three/addons/libs/tween.module.js';
+import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
+import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
+
+// ---------- Step A: fetch the sheet data ----------
+async function fetchPeople() {
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values/${RANGE}?key=${API_KEY}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Sheet fetch failed: ' + res.status + ' ' + await res.text());
+  const json = await res.json();
+  const rows = json.values || [];
+  return rows.map(row => {
+    const [name, photo, age, country, interest, netWorthRaw] = row;
+    const netWorth = parseFloat(String(netWorthRaw).replace(/[$,]/g, '')) || 0;
+    return { name, photo, age: Number(age), country, interest, netWorth };
+  });
+}
+
+// ---------- Step B: color by net worth ----------
+function colorForNetWorth(nw) {
+  if (nw < 100000) return '#e33333';        // red
+  if (nw <= 200000) return '#e98a1a';       // orange
+  return '#2ecc40';                          // green (> 200k)
+}
+
+let camera, scene, renderer, controls;
+const objects = [];
+const targets = { table: [], sphere: [], helix: [], grid: [] };
+
+async function init() {
+  const people = await fetchPeople();
+  document.getElementById('loading').style.display = 'none';
+
+  camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 1, 10000);
+  camera.position.z = 3000;
+  scene = new THREE.Scene();
+
+  const COLS = 20, ROWS = 10;        // Table layout: 20 x 10 (matches 200 people)
+  const GRID_X = 5, GRID_Y = 4, GRID_Z = 10; // Grid layout: 5 x 4 x 10 (= 200)
+
+  people.forEach((person, i) => {
+    // ---- build the DOM tile for this person ----
+    const el = document.createElement('div');
+    el.className = 'element';
+    el.style.background = colorForNetWorth(person.netWorth);
+
+    const img = document.createElement('img');
+    img.className = 'photo';
+    img.src = person.photo;
+    img.onerror = () => { img.src = 'https://placehold.co/140x90?text=No+Photo'; };
+    el.appendChild(img);
+
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = person.name;
+    el.appendChild(name);
+
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = `${person.age} | ${person.country} | ${person.interest}`;
+    el.appendChild(meta);
+
+    const worth = document.createElement('div');
+    worth.className = 'worth';
+    worth.textContent = '$' + person.netWorth.toLocaleString();
+    el.appendChild(worth);
+
+    const objectCSS = new CSS3DObject(el);
+    objectCSS.position.x = Math.random() * 4000 - 2000;
+    objectCSS.position.y = Math.random() * 4000 - 2000;
+    objectCSS.position.z = Math.random() * 4000 - 2000;
+    scene.add(objectCSS);
+    objects.push(objectCSS);
+
+    // ---- TABLE target: 20 x 10 grid ----
+    const col = i % COLS;
+    const row = Math.floor(i / COLS);
+    const tableObj = new THREE.Object3D();
+    tableObj.position.x = (col * 160) - (COLS * 160) / 2;
+    tableObj.position.y = -(row * 200) + (ROWS * 200) / 2;
+    targets.table.push(tableObj);
+
+    // ---- GRID target: 5 x 4 x 10 ----
+    const gx = i % GRID_X;
+    const gy = Math.floor(i / GRID_X) % GRID_Y;
+    const gz = Math.floor(i / (GRID_X * GRID_Y));
+    const gridObj = new THREE.Object3D();
+    gridObj.position.x = (gx * 400) - 800;
+    gridObj.position.y = -(gy * 400) + 800;
+    gridObj.position.z = (gz * 1000) - 4500;
+    targets.grid.push(gridObj);
+  });
+
+  // ---- SPHERE targets (unchanged approach, works for any count) ----
+  const vector = new THREE.Vector3();
+  for (let i = 0, l = objects.length; i < l; i++) {
+    const phi = Math.acos(-1 + (2 * i) / l);
+    const theta = Math.sqrt(l * Math.PI) * phi;
+    const obj = new THREE.Object3D();
+    obj.position.setFromSphericalCoords(800, phi, theta);
+    vector.copy(obj.position).multiplyScalar(2);
+    obj.lookAt(vector);
+    targets.sphere.push(obj);
+  }
+
+  // ---- DOUBLE HELIX targets ----
+  // Split people into 2 interleaved strands (even index -> strand 0, odd -> strand 1)
+  // and offset strand 1 by 180 degrees (Math.PI) so the two spiral around opposite sides.
+  for (let i = 0, l = objects.length; i < l; i++) {
+    const strand = i % 2;                 // 0 or 1
+    const posInStrand = Math.floor(i / 2); // each strand has l/2 points
+    // Fewer, wider turns (~6 full rotations) and a taller vertical spread
+    // makes the two strands visually obvious as a "twisted ladder" from most angles.
+    const theta = posInStrand * 0.55 + Math.PI + (strand * Math.PI);
+    const y = -(posInStrand * 28) + 1400;
+    const obj = new THREE.Object3D();
+    obj.position.setFromCylindricalCoords(900, theta, y);
+    vector.x = obj.position.x * 2;
+    vector.y = obj.position.y;
+    vector.z = obj.position.z * 2;
+    obj.lookAt(vector);
+    targets.helix.push(obj);
+  }
+
+  // ---- renderer / controls ----
+  renderer = new CSS3DRenderer();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  document.getElementById('container').appendChild(renderer.domElement);
+
+  controls = new TrackballControls(camera, renderer.domElement);
+  controls.minDistance = 500;
+  controls.maxDistance = 8000;
+  controls.addEventListener('change', render);
+
+  document.getElementById('table').addEventListener('click', () => transform(targets.table, 2000));
+  document.getElementById('sphere').addEventListener('click', () => transform(targets.sphere, 2000));
+  document.getElementById('helix').addEventListener('click', () => transform(targets.helix, 2000));
+  document.getElementById('grid').addEventListener('click', () => transform(targets.grid, 2000));
+
+  transform(targets.table, 2000);
+  window.addEventListener('resize', onWindowResize);
+  animate();
+}
+
+function transform(newTargets, duration) {
+  TWEEN.removeAll();
+  for (let i = 0; i < objects.length; i++) {
+    const object = objects[i];
+    const target = newTargets[i];
+    new TWEEN.Tween(object.position)
+      .to({ x: target.position.x, y: target.position.y, z: target.position.z }, Math.random() * duration + duration)
+      .easing(TWEEN.Easing.Exponential.InOut).start();
+    new TWEEN.Tween(object.rotation)
+      .to({ x: target.rotation.x, y: target.rotation.y, z: target.rotation.z }, Math.random() * duration + duration)
+      .easing(TWEEN.Easing.Exponential.InOut).start();
+  }
+  new TWEEN.Tween({}).to({}, duration * 2).onUpdate(render).start();
+}
+
+function onWindowResize() {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  render();
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  TWEEN.update();
+  controls.update();
+}
+
+function render() {
+  renderer.render(scene, camera);
+}
+
+init().catch(err => {
+  document.getElementById('loading').textContent = 'Error: ' + err.message;
+  console.error(err);
+});
+</script>
+
+</body>
+</html>
